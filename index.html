@@ -406,6 +406,17 @@
             }, 1000);
         };
 
+        // 场景一显示就允许手势：不依赖 classic 脚本那一次回调，避免链路一断手势就全哑
+        (function watchInteraction() {
+            const t = setInterval(() => {
+                const setup = document.getElementById('setup-screen');
+                if (setup && setup.style.display === 'none') {
+                    STATE.interactionEnabled = true;
+                    clearInterval(t);
+                }
+            }, 500);
+        })();
+
         window.initMediaPipeModule = async function(existingStream) {
             video = document.getElementById('webcam');
             webcamCanvas = document.getElementById('webcam-preview');
@@ -443,6 +454,16 @@
                 video.play && video.play().catch(() => {});
             };
             if (video.readyState >= 2) boot(); else setTimeout(boot, 600);
+
+            // iOS 上识别循环可能因为一次异常/切后台而停掉，这里做看门狗：发现停了就重启
+            window.__xmasWatchdog = setInterval(() => {
+                if (!video || !handLandmarker) return;
+                if (performance.now() - (lastPredictAt || 0) > 2000) {
+                    console.warn("[xmas] detection loop stalled, restarting");
+                    lastVideoTime = -1;
+                    predictWebcam();
+                }
+            }, 1500);
         };
 
         function initThree() {
@@ -674,6 +695,8 @@
         }
 
         let lastVideoTime = -1;
+        let lastPredictAt = 0;
+        let predictLoopRunning = false;
 
         const GESTURE_CHIPS = {
             open: document.getElementById('chip-open'),
@@ -706,15 +729,14 @@
         }, 200);
 
         async function predictWebcam() {
+            predictLoopRunning = true;
+            lastPredictAt = performance.now();
             try {
             if (video && video.currentTime !== lastVideoTime) {
                 lastVideoTime = video.currentTime;
                 if (handLandmarker) {
                     const result = handLandmarker.detectForVideo(video, performance.now());
                     if (result.landmarks.length > 0) {
-                        // FIXED: Check enable flag
-                        if (!STATE.interactionEnabled) return;
-
                         STATE.hand.detected = true;
                         const lm = result.landmarks[0];
                         const wrist = lm[0];
