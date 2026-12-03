@@ -161,7 +161,7 @@
 
     <!-- WEBCAM -->
     <div id="webcam-wrapper">
-        <video id="webcam" autoplay playsinline style="display:none;"></video>
+        <video id="webcam" autoplay muted playsinline webkit-playsinline style="display:none;"></video>
         <canvas id="webcam-preview"></canvas>
     </div>
 
@@ -199,7 +199,7 @@
 
             try {
                 // Keep the stream open!
-                globalStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+                globalStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } });
                 isCameraReady = true;
                 status.innerText = "Camera Access Granted!";
                 
@@ -366,8 +366,15 @@
                 baseOptions: { modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`, delegate: "GPU" },
                 runningMode: "VIDEO", numHands: 1
             });
-            video.srcObject = existingStream;
-            video.addEventListener("loadeddata", predictWebcam);
+            if (existingStream && video) video.srcObject = existingStream;
+            setTimeout(() => {
+                if (video) {
+                    const tryPlay = () => video.play().catch(() => {});
+                    if (video.readyState >= 2) predictWebcam();
+                    else video.addEventListener("loadeddata", predictWebcam);
+                    tryPlay();
+                }
+            }, 1200);
         };
 
         function initThree() {
