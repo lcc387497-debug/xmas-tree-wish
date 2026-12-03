@@ -15,11 +15,36 @@
         #ui-layer {
             position: absolute; top: 0; left: 0; width: 100%; height: 100%;
             z-index: 5; pointer-events: none;
-            display: flex; flex-direction: column; 
+            display: flex; flex-direction: column;
             align-items: center;
             padding-top: 5vh;
             box-sizing: border-box;
             transition: opacity 1s;
+        }
+
+        #gesture-hud {
+            position: absolute; right: 18px; bottom: 18px; z-index: 12;
+            display: flex; flex-direction: column; gap: 10px;
+            pointer-events: none;
+        }
+        .gesture-chip {
+            display: flex; align-items: center; gap: 8px;
+            padding: 8px 12px 8px 10px; border-radius: 999px;
+            background: rgba(0,0,0,0.45);
+            border: 1px solid rgba(255,80,80,0.85);
+            backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+            color: #ff6b6b; font-size: 13px; letter-spacing: 1px;
+            transition: border-color .18s, color .18s, box-shadow .18s, background .18s;
+        }
+        .gesture-chip svg {
+            width: 26px; height: 26px; flex: none;
+            fill: none; stroke: currentColor; stroke-width: 1.6;
+            stroke-linecap: round; stroke-linejoin: round;
+        }
+        .gesture-chip.active {
+            color: #4ade80; border-color: rgba(74,222,128,0.95);
+            background: rgba(16,60,32,0.55);
+            box-shadow: 0 0 14px rgba(74,222,128,0.45);
         }
 
         h1 { 
@@ -147,6 +172,22 @@
 
     <div id="ui-layer">
         <h1 id="main-title">Merry Christmas</h1>
+    </div>
+
+    <div id="gesture-hud">
+        <div class="gesture-chip" id="chip-open" data-gesture="open">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 12V4a1.5 1.5 0 0 1 3 0v8M14 12V5a1.5 1.5 0 0 1 3 0v7M17 12.5V7.5a1.5 1.5 0 0 1 3 0V15c0 3.5-2.5 6-6.5 6H12c-2.5 0-4-1.5-5-3.5L4.5 13a1.6 1.6 0 0 1 2.8-1.5L8.5 13"/>
+            </svg>
+            <span>摊掌</span>
+        </div>
+        <div class="gesture-chip" id="chip-fist" data-gesture="fist">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7 12V8a4.5 4.5 0 0 1 4.5-4.5h1A4.5 4.5 0 0 1 17 8v5.5c0 4-2.5 6.5-6 6.5s-6-2-6-6V12a2 2 0 0 1 2-2h.5z"/>
+                <path d="M8.5 12.5h7"/>
+            </svg>
+            <span>握拳</span>
+        </div>
     </div>
 
     <!-- WEBCAM -->
@@ -633,6 +674,37 @@
         }
 
         let lastVideoTime = -1;
+
+        const GESTURE_CHIPS = {
+            open: document.getElementById('chip-open'),
+            fist: document.getElementById('chip-fist')
+        };
+        let hudGesture = null, hudSeenAt = 0, hudDrawAt = 0;
+
+        function setDetectedGesture(g) {
+            const now = performance.now();
+            if (g) { hudGesture = g; hudSeenAt = now; }
+            if (now - hudDrawAt < 90) return;
+            hudDrawAt = now;
+            // keep the light on briefly so a single missed frame doesn't flicker it red
+            const active = (hudGesture && now - hudSeenAt < 450) ? hudGesture : null;
+            for (const key in GESTURE_CHIPS) {
+                const chip = GESTURE_CHIPS[key];
+                if (chip) chip.classList.toggle('active', key === active);
+            }
+        }
+
+        // 只在灯亮着、且已经超过保持窗口时才熄灭（否则会把刚点亮的灯刷掉）
+        setInterval(() => {
+            if (hudGesture && performance.now() - hudSeenAt >= 450) {
+                hudGesture = null;
+                for (const key in GESTURE_CHIPS) {
+                    const chip = GESTURE_CHIPS[key];
+                    if (chip) chip.classList.remove('active');
+                }
+            }
+        }, 200);
+
         async function predictWebcam() {
             try {
             if (video && video.currentTime !== lastVideoTime) {
@@ -654,8 +726,9 @@
                         if (STATE.mode === 'FOCUS') {
                             // Sticky exit
                             if (pinchDist > 0.08) {
-                                changeState('SCATTER'); 
+                                changeState('SCATTER');
                             }
+                            setDetectedGesture('open');
                         } else {
                             if (pinchDist < 0.05) {
                                 // FIXED: Strict Sequential Logic
@@ -665,15 +738,21 @@
                                     STATE.photoIndex = (STATE.photoIndex + 1) % photos.length;
                                     STATE.focusTarget = photos[STATE.photoIndex].mesh;
                                 }
+                                setDetectedGesture('pinch');
                             } else if (avgDist < 0.25) {
                                 changeState('TREE');
+                                setDetectedGesture('fist');
                             } else if (avgDist > 0.4) {
                                 changeState('SCATTER');
+                                setDetectedGesture('open');
+                            } else {
+                                setDetectedGesture(null);
                             }
                         }
                         STATE.hand.x = (lm[9].x - 0.5) * 2; STATE.hand.y = (lm[9].y - 0.5) * 2;
                     } else {
                         STATE.hand.detected = false;
+                        setDetectedGesture(null);
                     }
                 }
             }
