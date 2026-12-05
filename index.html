@@ -123,6 +123,18 @@
         .spinner { width: 40px; height: 40px; border: 2px solid rgba(212, 175, 55, 0.2); border-top: 2px solid #d4af37; border-radius: 50%; animation: spin 1s infinite linear; margin-bottom: 20px; }
         @keyframes spin { to { transform: rotate(360deg); } }
         .loader-text { font-size: 12px; letter-spacing: 3px; text-transform: uppercase; color: #888; text-align: center; line-height: 1.5; }
+        #load-progress { margin-top: 22px; width: min(70vw, 320px); text-align: center; }
+        #load-bar-track {
+            height: 4px; border-radius: 4px; overflow: hidden;
+            background: rgba(212,175,55,0.18);
+        }
+        #load-bar-fill {
+            height: 100%; width: 0%;
+            background: linear-gradient(90deg, #a8873a, #f5e6bf, #ffd966);
+            box-shadow: 0 0 10px rgba(255,217,102,0.7);
+            transition: width .25s ease;
+        }
+        #load-pct { margin-top: 9px; font-size: 11px; letter-spacing: 2px; color: #d4af37; }
 
     </style>
     <style>@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&display=swap');</style>
@@ -133,6 +145,10 @@
     <div id="system-loader" class="fullscreen-overlay" style="z-index: 200;">
         <div class="spinner" id="sys-spinner"></div>
         <div class="loader-text" id="sys-status">Preloading 3D Assets...</div>
+        <div id="load-progress" style="display:none">
+            <div id="load-bar-track"><div id="load-bar-fill"></div></div>
+            <div id="load-pct">0%</div>
+        </div>
         <button id="init-btn" class="action-btn" onclick="requestPermissionAndNext()">Initialize & Allow Camera</button>
     </div>
 
@@ -225,6 +241,10 @@
             status.innerHTML = "Welcome.<br>Please click below to enable camera access<br>for the full immersive experience.";
             spinner.style.display = 'none';
             btn.style.display = 'block';
+
+            // 一进欢迎页就开始预加载并显示进度，不等用户点按钮
+            loadProgress.show();
+            if (typeof prefetchAssets === 'function') prefetchAssets();
         };
 
         // --- PHASE 2: PERMISSION ---
@@ -273,7 +293,78 @@
         }
 
         // 引擎就绪前一直留在加载页并回报进度，避免"进了场景却没有手势"
+        // --- 加载进度条 ---
+        const LOAD_BUDGET = {
+            "vendor/three/three.module.js": 1272972,
+            "vendor/mediapipe/vision_bundle.mjs": 881037,
+            "vendor/mediapipe/hand_landmarker.task": 7819105,
+            "vendor/mediapipe/wasm/vision_wasm_internal.js": 205745,
+            "vendor/mediapipe/wasm/vision_wasm_internal.wasm": 8689767
+        };
+        const loadProgress = {
+            total: Object.values(LOAD_BUDGET).reduce((a, b) => a + b, 0),
+            loaded: 0, done: false,
+            show() {
+                const box = document.getElementById('load-progress');
+                if (box) box.style.display = 'block';
+            },
+            add(path, bytes) {
+                if (this.done) return;
+                const cap = LOAD_BUDGET[path] || bytes;
+                this.loaded += Math.min(bytes, cap);
+                this.render();
+            },
+            markDone() {
+                this.loaded = this.total; this.done = true; this.render();
+            },
+            render() {
+                const pct = Math.max(0, Math.min(100, Math.round(this.loaded / this.total * 100)));
+                const fill = document.getElementById('load-bar-fill');
+                const label = document.getElementById('load-pct');
+                if (fill) fill.style.width = pct + '%';
+                if (label) label.innerText = pct + '%';
+            }
+        };
+
+        // 用 XHR 预取（带进度事件），下载完的文件已在 HTTP 缓存里，
+        // 之后 three/mediapipe 再取时直接命中缓存，不会重复下载。
+        function prefetchWithProgress(url, relPath) {
+            return new Promise(resolve => {
+                try {
+                    const xhr = new XMLHttpRequest();
+                    xhr.open('GET', url, true);
+                    xhr.responseType = 'arraybuffer';
+                    xhr.onprogress = e => { if (e.lengthComputable) loadProgress.add(relPath, e.loaded); };
+                    xhr.onload = () => { loadProgress.add(relPath, LOAD_BUDGET[relPath] || 0); resolve(true); };
+                    xhr.onerror = () => resolve(false);
+                    xhr.send();
+                } catch (e) { resolve(false); }
+            });
+        }
+
+        const PREFETCH_LIST = [
+            "vendor/three/three.module.js",
+            "vendor/mediapipe/vision_bundle.mjs",
+            "vendor/mediapipe/hand_landmarker.task",
+            "vendor/mediapipe/wasm/vision_wasm_internal.js",
+            "vendor/mediapipe/wasm/vision_wasm_internal.wasm"
+        ];
+        let prefetchPromise = null;
+
+        // 幂等：欢迎页和点按钮两处都可以调，只真正下载一次
+        function prefetchAssets() {
+            if (!prefetchPromise) {
+                prefetchPromise = Promise.all(PREFETCH_LIST.map(f => prefetchWithProgress(f, f)));
+            }
+            return prefetchPromise;
+        }
+
         async function initGestureEngine(stream, status) {
+            loadProgress.show();
+
+            status.innerText = "Loading assets...";
+            await prefetchAssets();
+
             if (!window.initMediaPipeModule) {
                 status.innerText = "Loading 3D engine...";
                 await new Promise(resolve => {
@@ -281,9 +372,10 @@
                     setTimeout(() => { clearInterval(poll); resolve(); }, 20000);
                 });
             }
-            status.innerText = "Loading gesture engine (first visit may take a while)...";
+            status.innerText = "Starting gesture recognition...";
             try {
                 await window.initMediaPipeModule(stream);
+                loadProgress.markDone();
                 status.innerText = "Gesture engine ready!";
             } catch (e) {
                 status.innerText = "Gesture engine failed: " + (e && e.message || "unknown");
