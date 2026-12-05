@@ -242,21 +242,24 @@
                 globalStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } });
                 isCameraReady = true;
                 status.innerText = "Camera Access Granted!";
-                
-                // Initialize MediaPipe logic now, using the SAVED stream
-                if(window.initMediaPipeModule) window.initMediaPipeModule(globalStream);
+                spinner.style.display = 'none';
+
+                // 等识别引擎真正就绪再进场景：首次访问要下载 wasm+模型(约5-8MB)，
+                // 不等待的话场景先出来、手势却还不可用，看起来就是"没有识别"
+                await initGestureEngine(globalStream, status);
 
             } catch (e) {
                 console.warn("Camera denied:", e);
                 isCameraReady = false;
-                status.innerText = "Camera failed (" + (e && e.name || "error") + "). Showing reason...";
+                status.innerText = "Camera failed (" + (e && e.name || "error") + "). Trying fallback...";
                 // Try legacy fallback: some devices (NVIDIA broadcast / overlays) refuse the
                 // constrained request but accept a plain one.
                 try {
                     globalStream = await navigator.mediaDevices.getUserMedia({ video: true });
                     isCameraReady = true;
                     status.innerText = "Camera Access Granted!";
-                    if (window.initMediaPipeModule) window.initMediaPipeModule(globalStream);
+                    spinner.style.display = 'none';
+                    await initGestureEngine(globalStream, status);
                 } catch (e2) {
                     status.innerText = "Camera failed: " + (e2 && e2.name || e && e.name) + ". Gestures need camera access.";
                 }
@@ -267,6 +270,24 @@
                 document.getElementById('system-loader').style.display = 'none';
                 document.getElementById('setup-screen').style.display = 'flex';
             }, 800);
+        }
+
+        // 引擎就绪前一直留在加载页并回报进度，避免"进了场景却没有手势"
+        async function initGestureEngine(stream, status) {
+            if (!window.initMediaPipeModule) {
+                status.innerText = "Loading 3D engine...";
+                await new Promise(resolve => {
+                    const poll = setInterval(() => { if (window.initMediaPipeModule) { clearInterval(poll); resolve(); } }, 120);
+                    setTimeout(() => { clearInterval(poll); resolve(); }, 20000);
+                });
+            }
+            status.innerText = "Loading gesture engine (first visit may take a while)...";
+            try {
+                await window.initMediaPipeModule(stream);
+                status.innerText = "Gesture engine ready!";
+            } catch (e) {
+                status.innerText = "Gesture engine failed: " + (e && e.message || "unknown");
+            }
         }
 
         // --- PHASE 3: SETUP & REVEAL ---
