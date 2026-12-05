@@ -137,7 +137,23 @@
         #load-pct { margin-top: 9px; font-size: 11px; letter-spacing: 2px; color: #d4af37; }
 
     </style>
-    <style>@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&display=swap');</style>
+    <style>
+        @font-face {
+            font-family: 'Cinzel';
+            font-style: normal;
+            font-weight: 400;
+            font-display: swap;
+            src: url('vendor/fonts/cinzel-latin.woff2') format('woff2');
+        }
+        @font-face {
+            font-family: 'Cinzel';
+            font-style: normal;
+            font-weight: 700;
+            font-display: swap;
+            src: url('vendor/fonts/cinzel-latin.woff2') format('woff2');
+            font-weight: 700;
+        }
+    </style>
 </head>
 <body>
 
@@ -229,7 +245,10 @@
         let globalStream = null; 
 
         // --- PHASE 1: PRELOAD ON LOAD ---
-        window.onload = () => {
+        let __started = false;
+        const bootUI = () => {
+            if (__started) return;
+            __started = true;
             // Start 3D Engine IMMEDIATELY in background
             if (window.startThreeEngine) window.startThreeEngine();
 
@@ -246,6 +265,10 @@
             loadProgress.show();
             if (typeof prefetchAssets === 'function') prefetchAssets();
         };
+        // 不等 load 事件（某些网络/字体资源异常时 load 会很晚甚至不触发）
+        window.onload = bootUI;
+        document.addEventListener('DOMContentLoaded', () => setTimeout(bootUI, 1500));
+        setTimeout(bootUI, 4000);
 
         // --- PHASE 2: PERMISSION ---
         async function requestPermissionAndNext() {
