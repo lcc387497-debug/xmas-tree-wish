@@ -294,12 +294,30 @@
 
         // 引擎就绪前一直留在加载页并回报进度，避免"进了场景却没有手势"
         // --- 加载进度条 ---
-        const LOAD_BUDGET = {
+        // 与 MediaPipe 完全相同的探测方式：能实例化 SIMD 模块就用 SIMD 版，否则用兼容版
+        function detectSimd() {
+            try {
+                // i32x4 加法：支持 SIMD 的引擎才能实例化
+                return WebAssembly.validate(new Uint8Array([
+                    0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,9,1,7,0,65,0,253,15,26,11
+                ]));
+            } catch (e) { return false; }
+        }
+        const SIMD = detectSimd();
+        const WASM_VARIANT = SIMD ? "vision_wasm_internal" : "vision_wasm_nosimd_internal";
+
+        const LOAD_BUDGET = SIMD ? {
             "vendor/three/three.module.js": 1272972,
             "vendor/mediapipe/vision_bundle.mjs": 881037,
             "vendor/mediapipe/hand_landmarker.task": 7819105,
             "vendor/mediapipe/wasm/vision_wasm_internal.js": 205745,
             "vendor/mediapipe/wasm/vision_wasm_internal.wasm": 8689767
+        } : {
+            "vendor/three/three.module.js": 1272972,
+            "vendor/mediapipe/vision_bundle.mjs": 881037,
+            "vendor/mediapipe/hand_landmarker.task": 7819105,
+            "vendor/mediapipe/wasm/vision_wasm_nosimd_internal.js": 205752,
+            "vendor/mediapipe/wasm/vision_wasm_nosimd_internal.wasm": 8554370
         };
         const loadProgress = {
             total: Object.values(LOAD_BUDGET).reduce((a, b) => a + b, 0),
@@ -342,13 +360,7 @@
             });
         }
 
-        const PREFETCH_LIST = [
-            "vendor/three/three.module.js",
-            "vendor/mediapipe/vision_bundle.mjs",
-            "vendor/mediapipe/hand_landmarker.task",
-            "vendor/mediapipe/wasm/vision_wasm_internal.js",
-            "vendor/mediapipe/wasm/vision_wasm_internal.wasm"
-        ];
+        const PREFETCH_LIST = Object.keys(LOAD_BUDGET);
         let prefetchPromise = null;
 
         // 幂等：欢迎页和点按钮两处都可以调，只真正下载一次
