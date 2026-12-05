@@ -348,15 +348,22 @@
         // 之后 three/mediapipe 再取时直接命中缓存，不会重复下载。
         function prefetchWithProgress(url, relPath) {
             return new Promise(resolve => {
+                let settled = false;
+                const done = (ok) => { if (!settled) { settled = true; resolve(ok); } };
                 try {
                     const xhr = new XMLHttpRequest();
                     xhr.open('GET', url, true);
                     xhr.responseType = 'arraybuffer';
+                    xhr.timeout = 60000;
                     xhr.onprogress = e => { if (e.lengthComputable) loadProgress.add(relPath, e.loaded); };
-                    xhr.onload = () => { loadProgress.add(relPath, LOAD_BUDGET[relPath] || 0); resolve(true); };
-                    xhr.onerror = () => resolve(false);
+                    xhr.onload = () => { loadProgress.add(relPath, LOAD_BUDGET[relPath] || 0); done(true); };
+                    xhr.onerror = () => done(false);
+                    xhr.ontimeout = () => done(false);
+                    xhr.onabort = () => done(false);
+                    // 兜底：iOS Safari 偶发不回调 onload/onerror，超时后直接放行，不能让整页卡死
+                    setTimeout(() => done(false), 75000);
                     xhr.send();
-                } catch (e) { resolve(false); }
+                } catch (e) { done(false); }
             });
         }
 
@@ -375,7 +382,12 @@
             loadProgress.show();
 
             status.innerText = "Loading assets...";
-            await prefetchAssets();
+            // 预取只是为了让进度条动起来，绝不能阻塞加载：
+            // 它与引擎初始化并行，最多等 90 秒，无论如何都往下走
+            await Promise.race([
+                prefetchAssets().then(() => { status.innerText = "Preparing engine..."; }),
+                new Promise(r => setTimeout(r, 90000))
+            ]);
 
             if (!window.initMediaPipeModule) {
                 status.innerText = "Loading 3D engine...";
@@ -386,11 +398,19 @@
             }
             status.innerText = "Starting gesture recognition...";
             try {
-                await window.initMediaPipeModule(stream);
+                // 初始化同样加超时兜底：iOS 上偶发卡死，不能让人永远停在 100%
+                const enginePromise = window.initMediaPipeModule
+                    ? window.initMediaPipeModule(stream)
+                    : Promise.reject(new Error("engine module not loaded"));
+                await Promise.race([
+                    enginePromise,
+                    new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 60000))
+                ]);
                 loadProgress.markDone();
                 status.innerText = "Gesture engine ready!";
             } catch (e) {
-                status.innerText = "Gesture engine failed: " + (e && e.message || "unknown");
+                loadProgress.markDone();
+                status.innerText = "Gesture engine failed: " + (e && e.message || "unknown") + " (continuing without gestures)";
             }
         }
 
