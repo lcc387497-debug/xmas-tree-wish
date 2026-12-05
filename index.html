@@ -199,9 +199,9 @@
     <script type="importmap">
         {
             "imports": {
-                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-                "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/+esm"
+                "three": "./vendor/three/three.module.js",
+                "three/addons/": "./vendor/three/addons/",
+                "@mediapipe/tasks-vision": "./vendor/mediapipe/vision_bundle.mjs"
             }
         }
     </script>
@@ -449,8 +449,8 @@
                 try { await video.play(); } catch (e) {}
             }
 
-            const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
-            const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm");
+            const MODEL = new URL("./vendor/mediapipe/hand_landmarker.task", location.href).href;
+            const vision = await FilesetResolver.forVisionTasks(new URL("./vendor/mediapipe/wasm", location.href).href);
             let lastErr = null;
             for (const delegate of ["GPU", "CPU"]) {
                 try {
